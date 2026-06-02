@@ -9,8 +9,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy app code
 COPY app/ ./app/
 
+# Run script that parses CLI args
+COPY run.py .
+
 # Expose port
 EXPOSE 8000
 
-# Command to run
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Use ENTRYPOINT so we can pass args from docker run
+ENTRYPOINT ["python", "run.py"]
