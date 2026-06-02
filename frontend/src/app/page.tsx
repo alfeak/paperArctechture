@@ -2,9 +2,11 @@
 
 import { useState, useEffect } from "react";
 import axios from "axios";
-import { Upload, BookOpen, MessageSquare, Send } from "lucide-react";
+import { Upload, BookOpen, MessageSquare, Send, Lock, LogOut } from "lucide-react";
 
 export default function Home() {
+  const [credentials, setCredentials] = useState({ username: "", password: "" });
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [documents, setDocuments] = useState<any[]>([]);
   const [selectedDoc, setSelectedDoc] = useState<any | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -12,54 +14,101 @@ export default function Home() {
   const [userNote, setUserNote] = useState("");
   const [chatHistory, setChatHistory] = useState<any[]>([]);
   const [isTranslating, setIsTranslating] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
 
   const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-  // Using a mock auth for demonstration during dev, Docker will handle it via proxy/env
-  const authHeaders = {
-    Authorization: "Basic " + btoa("admin:admin"), // Default fallback
+  // 1. 初始化时检查本地缓存是否有账密
+  useEffect(() => {
+    const savedAuth = localStorage.getItem("paper_reader_auth");
+    if (savedAuth) {
+      setCredentials(JSON.parse(savedAuth));
+      setIsLoggedIn(true);
+    }
+  }, []);
+
+  // 2. 登录状态变化时，拉取文档列表
+  useEffect(() => {
+    if (isLoggedIn) {
+      fetchDocuments();
+    }
+  }, [isLoggedIn]);
+
+  const getAuthHeaders = () => ({
+    Authorization: "Basic " + btoa(`${credentials.username}:${credentials.password}`),
+  });
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      // 通过获取列表接口来验证账号密码是否正确
+      const headers = { Authorization: "Basic " + btoa(`${credentials.username}:${credentials.password}`) };
+      await axios.get(`${apiBase}/api/documents/`, { headers });
+      
+      localStorage.setItem("paper_reader_auth", JSON.stringify(credentials));
+      setIsLoggedIn(true);
+    } catch (error: any) {
+      if (error.response?.status === 401) {
+        alert("账号或密码错误！请检查启动时的环境变量配置。");
+      } else {
+        alert("无法连接到后端服务器，请检查后端是否已经正常启动。");
+      }
+    }
   };
 
-  useEffect(() => {
-    fetchDocuments();
-  }, []);
+  const handleLogout = () => {
+    localStorage.removeItem("paper_reader_auth");
+    setCredentials({ username: "", password: "" });
+    setIsLoggedIn(false);
+    setDocuments([]);
+    setSelectedDoc(null);
+  };
 
   const fetchDocuments = async () => {
     try {
-      const res = await axios.get(`${apiBase}/api/documents/`, {
-        headers: authHeaders,
-      });
+      const res = await axios.get(`${apiBase}/api/documents/`, { headers: getAuthHeaders() });
       setDocuments(res.data);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to fetch documents", error);
+      if (error.response?.status === 401) {
+        handleLogout(); // 如果 token 失效或账密变动，自动退出
+      }
     }
   };
 
   const handleUpload = async () => {
-    if (!file) return;
+    if (!file) {
+      alert("请先选择一个 PDF 文件");
+      return;
+    }
+    setIsUploading(true);
     const formData = new FormData();
     formData.append("file", file);
 
     try {
       await axios.post(`${apiBase}/api/documents/upload`, formData, {
         headers: {
-          ...authHeaders,
+          ...getAuthHeaders(),
           "Content-Type": "multipart/form-data",
         },
       });
       setFile(null);
+      // 清空文件选择框
+      const fileInput = document.getElementById("file-upload") as HTMLInputElement;
+      if (fileInput) fileInput.value = "";
+      alert("上传成功！");
       fetchDocuments();
-    } catch (error) {
-      console.error("Upload failed", error);
+    } catch (error: any) {
+      alert("上传失败: " + (error.response?.data?.detail || error.message));
+    } finally {
+      setIsUploading(false);
     }
   };
 
   const loadDocument = async (doc: any) => {
     setSelectedDoc(doc);
     try {
-      const res = await axios.get(`${apiBase}/api/chat/notes/${doc.id}`, {
-        headers: authHeaders,
-      });
+      const res = await axios.get(`${apiBase}/api/chat/notes/${doc.id}`, { headers: getAuthHeaders() });
       setChatHistory(res.data);
     } catch (error) {
       console.error("Failed to load notes", error);
@@ -73,11 +122,11 @@ export default function Home() {
       const res = await axios.post(
         `${apiBase}/api/chat/translate`,
         { text: selectedText },
-        { headers: authHeaders }
+        { headers: getAuthHeaders() }
       );
-      alert("Translation: \n" + res.data.translation);
-    } catch (error) {
-      console.error("Translation error", error);
+      alert("DeepSeek 翻译结果: \n\n" + res.data.translation);
+    } catch (error: any) {
+      alert("翻译失败: " + (error.response?.data?.detail || error.message));
     } finally {
       setIsTranslating(false);
     }
@@ -90,42 +139,92 @@ export default function Home() {
         `${apiBase}/api/chat/note`,
         {
           document_id: selectedDoc.id,
-          page_number: 1, // Mock page
-          block_id: "block_mock_1", // Mock block ID
+          page_number: 1,
+          block_id: "block_mock_1",
           block_text: selectedText,
           user_note: userNote,
         },
-        { headers: authHeaders }
+        { headers: getAuthHeaders() }
       );
       setChatHistory([...chatHistory, res.data]);
       setUserNote("");
-    } catch (error) {
-      console.error("Chat error", error);
+    } catch (error: any) {
+      alert("发送请求失败: " + (error.response?.data?.detail || error.message));
     }
   };
 
+  // --- 登录界面 ---
+  if (!isLoggedIn) {
+    return (
+      <div className="flex h-screen w-full bg-slate-100 items-center justify-center">
+        <form onSubmit={handleLogin} className="bg-white p-8 rounded-2xl shadow-xl w-[400px]">
+          <div className="flex justify-center mb-6">
+            <div className="bg-blue-100 p-4 rounded-full">
+              <Lock className="text-blue-600 w-8 h-8" />
+            </div>
+          </div>
+          <h2 className="text-2xl font-bold text-center text-slate-800 mb-6">AI Paper Reader</h2>
+          
+          <div className="mb-4">
+            <label className="block text-sm font-medium text-slate-700 mb-1">Username</label>
+            <input
+              type="text"
+              className="w-full border rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              value={credentials.username}
+              onChange={(e) => setCredentials({ ...credentials, username: e.target.value })}
+              required
+            />
+          </div>
+          <div className="mb-6">
+            <label className="block text-sm font-medium text-slate-700 mb-1">Password</label>
+            <input
+              type="password"
+              className="w-full border rounded-lg px-4 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              value={credentials.password}
+              onChange={(e) => setCredentials({ ...credentials, password: e.target.value })}
+              required
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full bg-blue-600 text-white font-semibold rounded-lg py-2.5 hover:bg-blue-700 transition-colors shadow-md"
+          >
+            Sign In
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  // --- 主界面 ---
   return (
     <div className="flex h-screen w-full bg-slate-50 text-slate-900">
-      {/* Left Panel: Document List */}
+      {/* 左侧文档列表 */}
       <div className="w-1/4 min-w-[250px] border-r bg-white p-4 flex flex-col shadow-sm z-10">
-        <h1 className="text-xl font-bold mb-6 flex items-center gap-2">
-          <BookOpen className="text-blue-600" /> Paper Library
-        </h1>
+        <div className="flex items-center justify-between mb-6">
+          <h1 className="text-xl font-bold flex items-center gap-2">
+            <BookOpen className="text-blue-600" /> Paper Library
+          </h1>
+          <button onClick={handleLogout} className="text-slate-400 hover:text-red-500 transition-colors" title="Logout">
+            <LogOut size={18} />
+          </button>
+        </div>
 
         <div className="mb-6 p-4 border rounded-xl bg-slate-50">
           <h2 className="text-sm font-semibold mb-2">Upload New PDF</h2>
           <input
             type="file"
+            id="file-upload"
             accept=".pdf"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
             className="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer mb-2"
           />
           <button
             onClick={handleUpload}
-            disabled={!file}
-            className="w-full bg-blue-600 text-white rounded-lg py-2 flex justify-center items-center gap-2 disabled:bg-blue-300 transition-colors"
+            disabled={!file || isUploading}
+            className="w-full bg-blue-600 text-white rounded-lg py-2 flex justify-center items-center gap-2 hover:bg-blue-700 disabled:bg-blue-300 transition-colors shadow-sm"
           >
-            <Upload size={16} /> Upload
+            <Upload size={16} /> {isUploading ? "Uploading..." : "Upload"}
           </button>
         </div>
 
@@ -146,7 +245,7 @@ export default function Home() {
         </div>
       </div>
 
-      {/* Middle Panel: PDF Reader Placeholder */}
+      {/* 中间阅读区 */}
       <div className="flex-1 flex flex-col relative bg-slate-200">
         {selectedDoc ? (
           <>
@@ -155,7 +254,6 @@ export default function Home() {
             </div>
             <div className="flex-1 p-8 overflow-y-auto flex justify-center items-start">
               <div className="bg-white shadow-lg p-10 w-full max-w-3xl min-h-[800px] border relative">
-                {/* PDF rendering will go here */}
                 <h3 className="text-center text-slate-400 mb-8 font-mono">PDF Viewer Area</h3>
                 
                 {/* Mock selectable text for demonstration */}
@@ -175,7 +273,6 @@ export default function Home() {
                     (Select this text to interact with the sidebar)
                   </p>
                 </div>
-                
               </div>
             </div>
           </>
@@ -187,11 +284,11 @@ export default function Home() {
         )}
       </div>
 
-      {/* Right Panel: Sidebar (Translate & Chat) */}
+      {/* 右侧边栏 AI 交互区 */}
       <div className="w-[350px] bg-white border-l flex flex-col shadow-xl z-20">
         <div className="h-14 border-b flex items-center px-4 bg-slate-50">
           <MessageSquare className="mr-2 text-blue-600" size={18} />
-          <h2 className="font-semibold text-slate-700">AI Assistant</h2>
+          <h2 className="font-semibold text-slate-700">DeepSeek Assistant</h2>
         </div>
 
         <div className="flex-1 p-4 overflow-y-auto flex flex-col gap-4">
@@ -201,7 +298,8 @@ export default function Home() {
               <p className="text-sm italic text-slate-700 line-clamp-3">"{selectedText}"</p>
               <button 
                 onClick={handleTranslate}
-                className="mt-2 text-xs bg-amber-200 hover:bg-amber-300 text-amber-900 py-1 px-3 rounded-full transition-colors"
+                disabled={isTranslating}
+                className="mt-2 text-xs bg-amber-200 hover:bg-amber-300 text-amber-900 py-1.5 px-3 rounded-full transition-colors font-medium disabled:opacity-50"
               >
                 {isTranslating ? "Translating..." : "Translate Block"}
               </button>
