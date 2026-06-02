@@ -50,3 +50,15 @@ def get_document(doc_id: int, db: Session = Depends(get_db)):
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
     return doc
+
+from fastapi.responses import FileResponse
+
+@router.get("/{doc_id}/file")
+def get_document_file(doc_id: int, db: Session = Depends(get_db)):
+    doc = db.query(models.Document).filter(models.Document.id == doc_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if not os.path.exists(doc.file_path):
+        raise HTTPException(status_code=404, detail="Physical file not found on disk")
+    
+    return FileResponse(doc.file_path, media_type="application/pdf", filename=doc.filename)
