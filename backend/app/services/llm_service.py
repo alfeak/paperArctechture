@@ -8,7 +8,7 @@ class LLMService:
         self.model = os.environ.get("DEEPSEEK_MODEL", "deepseek-v4-pro")
         
         self.client = OpenAI(
-            api_key=self.api_key,
+            api_key=self.api_key or "DUMMY_KEY",
             base_url="https://api.deepseek.com"
         )
 

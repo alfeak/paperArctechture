@@ -7,7 +7,9 @@ from .database import engine, Base
 from .routers import documents, chat
 
 # Create tables
+from .database import migrate_database
 Base.metadata.create_all(bind=engine)
+migrate_database(engine)
 
 app = FastAPI(title="Paper Reader API")
 

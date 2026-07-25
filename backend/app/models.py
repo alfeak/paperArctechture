@@ -8,11 +8,18 @@ class Document(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     filename = Column(String, index=True)
-    file_path = Column(String)
+    file_path = Column(String, nullable=True) # Allow nullable for link imports
     title = Column(String, nullable=True)
     author = Column(String, nullable=True)
     abstract = Column(Text, nullable=True)
     upload_date = Column(DateTime, default=datetime.utcnow)
+    
+    # New parsing columns
+    parse_status = Column(String, default="not_parsed")
+    parse_error = Column(Text, nullable=True)
+    markdown_content = Column(Text, nullable=True)
+    url = Column(String, nullable=True)
+    mineru_task_id = Column(String, nullable=True)
     
     notes = relationship("Note", back_populates="document", cascade="all, delete-orphan")
 
